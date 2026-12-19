@@ -249,6 +249,28 @@ server: {
 }
 ```
 
+### 可选渠道 · New API 余额充值
+
+使用 Jeepay 的站点可以在同一个 EPay V1 入口增加 BSC USDT。默认关闭。启用后仅在 `/submit.php` 保留 `usdt` 和 `usdsp`，其余支付方式继续走原流程。仅适用于以人民币报价的 New API 余额充值，不支持订阅、退款、其他站点订单或通过本服务的 `/api.php` 查询加密货币订单。
+
+1. 使用 Node.js 24 和三个独立的 HTTPS 域名。KitfoxPay 的 `server.siteDomain` 设为 `https://kit.example.org`。New API 的易支付地址指向该域名，商户号和密钥对应 KitfoxPay 的 `epay`。确认充值表单为 MD5 签名、两位小数、`device=pc`，回调和返回地址分别为 New API 站点的 `/api/user/epay/notify` 和 `/usage-logs`。
+2. 按 [Stapleport Collect EPay 0.1.0](https://collect.stapleport.com/downloads/stapleport-collect-epay-0.1.0.zip) 包内 README 单独部署一套专用网关，配置收款公开地址和持久化数据库。设置 `EPAY_NOTIFY_URL=https://kit.example.org/collect/notify` 和 `EPAY_RETURN_URL=https://kit.example.org/collect/return`。网关的商户密钥须单独生成，禁止和 New API 或其他应用共用。
+3. 在 KitfoxPay 进程注入以下环境变量，另用密钥管理工具注入 `COLLECT_KEY`，与网关 `EPAY_KEY` 相同。域名不带路径、端口、尾斜线。网关的 `EPAY_ORIGIN`、`EPAY_PID` 和 `EPAY_NETWORK` 须与下面对应值一致。
+
+```sh
+COLLECT_ENABLED=1
+COLLECT_ORIGIN=https://pay.example.org
+COLLECT_NEW_API=https://api.example.org
+COLLECT_PID=2020
+COLLECT_NETWORK=sp-testnet
+COLLECT_FEN_PER_TOKEN=720
+```
+
+4. 重启后在 New API 添加支付方式 `usdsp`。测试网仅验收跳转、订单复用及查款，不发成功通知、不充值。正式使用需单独部署 `bsc` 网关并更换数据库和密钥，将 KitfoxPay 网络同步设为 `bsc`，支付方式改为 `usdt`。明确展示网络、币种、固定报价和向上取整规则。示例每枚代币 720 分，72.01 元应付 10.01 枚。请自行定价，系统不获取实时汇率。处理完待付订单和待重试通知再变更报价或密钥。
+5. 网关保存原金额，通知经过验签和主动查单后才按原人民币金额签回 New API。浏览器返回只跳转。超时可能重发，同一订单的幂等入账由 New API 保证。上线前请在隔离实例模拟丢失应答，核对余额和充值记录只增加一次。限制后台访问，保护日志中的签名及订单字段，遇到钱包风险提示先暂停并核实。
+
+本地运行 `node --test collect.test.js`。测试使用模拟服务，无需外部账户或转账。
+
 ## 💡 使用场景
 
 - **NewAPI 用户**：希望使用 Jeepay 替代易支付，实现平滑升级
