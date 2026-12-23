@@ -251,10 +251,10 @@ server: {
 
 ### 可选渠道 · New API 余额充值
 
-使用 Jeepay 的站点可以在同一个 EPay V1 入口增加 BSC USDT。默认关闭。启用后仅在 `/submit.php` 保留 `usdt` 和 `usdsp`，其余支付方式继续走原流程。仅适用于以人民币报价的 New API 余额充值，不支持订阅、退款、其他站点订单或通过本服务的 `/api.php` 查询加密货币订单。
+使用 Jeepay 的站点可以在同一个 EPay V1 入口增加 BSC USDT。默认关闭。启用后仅在 `/submit.php` 保留 `usdt` 和 `usdsp`，其余支付方式继续走原流程。仅适用于以人民币报价且在网关付款期内锁定的 New API 余额充值。KitfoxPay 无法直接读取 New API 的订单变化。同单允许撤销、改价、换渠道、提前过期或由其他途径入账的站点请保持关闭。不支持订阅、退款、其他站点订单或通过本服务的 `/api.php` 查询加密货币订单。
 
 1. 使用 Node.js 24 和三个独立的 HTTPS 域名。KitfoxPay 的 `server.siteDomain` 设为 `https://kit.example.org`。New API 的易支付地址指向该域名，商户号和密钥对应 KitfoxPay 的 `epay`。确认充值表单为 MD5 签名、两位小数、`device=pc`，回调和返回地址分别为 New API 站点的 `/api/user/epay/notify` 和 `/usage-logs`。
-2. 按 [Stapleport Collect EPay 0.1.0](https://collect.stapleport.com/downloads/stapleport-collect-epay-0.1.0.zip) 包内 README 单独部署一套专用网关，配置收款公开地址和持久化数据库。设置 `EPAY_NOTIFY_URL=https://kit.example.org/collect/notify` 和 `EPAY_RETURN_URL=https://kit.example.org/collect/return`。网关的商户密钥须单独生成，禁止和 New API 或其他应用共用。
+2. 按 [Stapleport Collect EPay 安装包](https://github.com/ZWJKFLC/collect-downloads/releases/latest) 内的 README 单独部署专用网关。使用 0.1.2，兼容 0.1.1 的签名预检。配置收款公开地址和持久化数据库。设置 `EPAY_NOTIFY_URL=https://kit.example.org/collect/notify`、`EPAY_RETURN_URL=https://kit.example.org/collect/return`、`EPAY_CHECKOUT_URL=https://kit.example.org/collect/checkout`。反向代理须保留预检 POST 表单和 `X-Collect-Checkout` 请求头。网关的商户密钥须单独生成，禁止和 New API 或其他应用共用。
 3. 在 KitfoxPay 进程注入以下环境变量，另用密钥管理工具注入 `COLLECT_KEY`，与网关 `EPAY_KEY` 相同。域名不带路径、端口、尾斜线。网关的 `EPAY_ORIGIN`、`EPAY_PID` 和 `EPAY_NETWORK` 须与下面对应值一致。
 
 ```sh
@@ -264,12 +264,20 @@ COLLECT_NEW_API=https://api.example.org
 COLLECT_PID=2020
 COLLECT_NETWORK=sp-testnet
 COLLECT_FEN_PER_TOKEN=720
+COLLECT_DB=/var/lib/kitfoxpay/collect-test.sqlite
 ```
 
-4. 重启后在 New API 添加支付方式 `usdsp`。测试网仅验收跳转、订单复用及查款，不发成功通知、不充值。正式使用需单独部署 `bsc` 网关并更换数据库和密钥，将 KitfoxPay 网络同步设为 `bsc`，支付方式改为 `usdt`。明确展示网络、币种、固定报价和向上取整规则。示例每枚代币 720 分，72.01 元应付 10.01 枚。请自行定价，系统不获取实时汇率。处理完待付订单和待重试通知再变更报价或密钥。
-5. 网关保存原金额，通知经过验签和主动查单后才按原人民币金额签回 New API。浏览器返回只跳转。超时可能重发，同一订单的幂等入账由 New API 保证。上线前请在隔离实例模拟丢失应答，核对余额和充值记录只增加一次。限制后台访问，保护日志中的签名及订单字段，遇到钱包风险提示先暂停并核实。
+4. 为 KitfoxPay 创建持久化的私有目录，只允许服务账号读写。`COLLECT_DB` 指向其中的 SQLite 文件，使用绝对路径，远离网站目录。它和网关的 `EPAY_DB` 是两个独立文件。测试和正式各自使用一套数据库、站点配置和密钥。单实例运行，迁移时一并保留两端的数据库、日志文件和原配置。若缺少报价库设置、无法打开文件或数据库归属不符，Collect 将暂停，普通渠道仍然可用。
+5. 重启后在 New API 添加支付方式 `usdsp`。测试网仅验收跳转、订单复用及查款，不发成功通知、不充值。正式使用需单独部署 `bsc` 网关，将 KitfoxPay 网络同步设为 `bsc`，支付方式改为 `usdt`。明确展示网络、币种、固定报价和向上取整规则。每枚代币 720 分时，72.01 元应付 10.01 枚。系统不获取实时汇率。报价保存在第一次提交的充值单中，改为每枚 600 分后仅新单使用新价。同单重试仍为 10.01 枚。
+6. 签名预检只核对本地锁定的充值记录。成功通知须通过验签和网关查单才按原人民币金额签回 New API。浏览器返回只跳转。收到成功应答后保存确认标记。丢失应答时会按相同订单号重发，最终入账去重由 New API 保证。上线前请在隔离实例模拟丢失应答，核对余额和充值记录只增加一次。限制后台访问，保护日志中的签名及订单字段，遇到钱包风险提示先暂停并核实。
 
-本地运行 `node --test collect.test.js`。测试使用模拟服务，无需外部账户或转账。
+#### 升级和核对未完成的充值
+
+先在 New API 暂停该渠道新单，保持旧回调可用，备份两端数据库与配置。旧版没有本地报价记录，先用原网关核清待付款、已付款和待重试通知，再切换到带预检的版本。无本地快照的旧通知会返回失败，不能用今天的价格补算。按原商户订单号核对网关签名查单结果、原人民币金额、成交代币数、充值记录和余额流水。只有确认尚未入账时才按站点流程人工处理，并保留处理记录。
+
+建单超时只重试原签名订单，禁止另开充值单。可在 KitfoxPay 私有数据库中只读检查 `collect_topups`，其中 `reference` 为充值单号，`cny`、`rate`、`amount` 分别是人民币金额、每枚代币的分数和应付代币数量。`trade` 为空可能是建单应答丢失，`acknowledged=0` 也可能是充值应答丢失。两者均需先对账。更换站点、密钥、商户号或网络前先结清旧单，勿清空或改写记录。
+
+本地运行 `node --test collect.test.js`。将 `EPAY_DIR` 设为解压后的 `Stapleport_EPay` 目录再运行同一命令，可额外验证真实网关程序与签名预检。链上响应和 New API 应答均为模拟，无需外部账户或转账。
 
 ## 💡 使用场景
 
