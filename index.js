@@ -149,6 +149,8 @@ app.all('/mapi.php', async (req, res) => {
   }
 });
 
+require('./collect')(app, config);
+
 /**
  * 易支付 前台支付提交接口（submit.php）
  * 接口标准：https://pay.myzfw.com/doc_old.html#pay3
